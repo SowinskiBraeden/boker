@@ -98,6 +98,8 @@ class League(TimestampMixin, db.Model):
     archived_at = db.Column(db.DateTime(timezone=True), nullable=True)
     eligible_min_sessions = db.Column(db.Integer, nullable=False, default=3)
     break_even_cents = db.Column(db.Integer, nullable=False, default=100)
+    default_buyin_cents = db.Column(db.Integer, nullable=False, default=0)
+    default_rebuy_cents = db.Column(db.Integer, nullable=False, default=0)
 
     __table_args__ = (
         db.CheckConstraint(

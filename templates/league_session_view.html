@@ -219,7 +219,7 @@ if (breakdownCtx) {
         const w = Math.min(Math.abs(val) / maxAbs * 50, 50);
         const cls = val < 0 ? 'session-net-bars__bar--neg' : 'session-net-bars__bar--pos';
         const amt = `${val > 0 ? '+' : ''}${fmt.format(val)}`;
-        const color = colors[i] || (val < 0 ? '#e0758a' : val > 0 ? '#6fc093' : '#84828e');
+        const color = colors[i] || (val < 0 ? '#D46B72' : val > 0 ? '#67B987' : '#6E7F91');
         return `<div class="session-net-bars__row">
             <div class="session-net-bars__name">${esc(label)}</div>
             <div class="session-net-bars__track"><span class="session-net-bars__bar ${cls}" style="width:${w}%;background:${color};"></span></div>

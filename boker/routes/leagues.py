@@ -105,12 +105,65 @@ def session_ref_map(league_id: str) -> dict[str, str]:
     return {session_event_ref(session): session.id for session in list_sessions_for_league(league_id)}
 
 
-@leagues_bp.get("/leagues")
+@leagues_bp.route("/leagues", methods=["GET", "POST"])
 @login_required
 def index():
     if not db_ready():
         flash("League database is not available.", "error")
-        return render_template("leagues_index.html", leagues=[])
+        return render_template("leagues_index.html", leagues=[], form={})
+
+    def _parse_cents(key: str) -> int:
+        raw = request.form.get(key, "").strip()
+        try:
+            return max(0, int(round(float(raw) * 100))) if raw else 0
+        except ValueError:
+            return 0
+
+    form = {
+        "name": request.form.get("name", "").strip(),
+        "description": request.form.get("description", "").strip(),
+        "visibility": request.form.get("visibility", "private"),
+        "default_buyin_dollars": request.form.get("default_buyin_dollars", "").strip(),
+        "default_rebuy_dollars": request.form.get("default_rebuy_dollars", "").strip(),
+        "eligible_min_sessions": request.form.get("eligible_min_sessions", "").strip(),
+        "break_even_dollars": request.form.get("break_even_dollars", "").strip(),
+    }
+
+    if request.method == "POST":
+        from boker.db_models import User
+        from boker.league_repositories import create_league, unique_league_slug
+
+        owner = db.session.get(User, current_user_id())
+        if owner is None:
+            flash("Login required.", "error")
+            return redirect(url_for("account.login"))
+
+        if len(form["name"]) < 2:
+            flash("League name must be at least 2 characters.", "error")
+        else:
+            try:
+                eligible_min = int(form["eligible_min_sessions"]) if form["eligible_min_sessions"] else 3
+                break_even_cents = round(float(form["break_even_dollars"]) * 100) if form["break_even_dollars"] else 100
+            except (ValueError, TypeError):
+                flash("Sessions to rank and break-even threshold must be valid numbers.", "error")
+                eligible_min = None
+
+            if eligible_min is not None:
+                slug = unique_league_slug(form["name"])
+                league = create_league(
+                    owner=owner,
+                    name=form["name"],
+                    slug=slug,
+                    description=form["description"] or None,
+                )
+                league.visibility = form["visibility"] if form["visibility"] in ("public", "private") else "private"
+                league.default_buyin_cents = _parse_cents("default_buyin_dollars")
+                league.default_rebuy_cents = _parse_cents("default_rebuy_dollars")
+                league.eligible_min_sessions = max(1, eligible_min)
+                league.break_even_cents = max(0, break_even_cents)
+                db.session.commit()
+                flash("League created.", "success")
+                return redirect(url_for("leagues.dashboard", **league_url_values(league)))
 
     from boker.league_repositories import list_leagues_for_user
     from boker.ledger_repositories import list_event_rows_for_league
@@ -138,6 +191,7 @@ def index():
             + session.total_current_due_to_house_cents
             for session in summaries
         )
+        cash_paid_out_cents = sum(session.total_paid_out_cents for session in summaries)
         total_sessions += len(summaries)
         total_players += players_count
         total_events += len(events)
@@ -155,9 +209,7 @@ def index():
                 "players_count": players_count,
                 "sessions_count": len(summaries),
                 "events_count": len(events),
-                "cash_paid_out_cents": sum(
-                    session.total_paid_out_cents for session in summaries
-                ),
+                "cash_paid_out_cents": cash_paid_out_cents,
                 "open_items_cents": open_items_cents,
             }
         )
@@ -168,51 +220,21 @@ def index():
         "sessions_count": total_sessions,
         "events_count": total_events,
         "open_items_cents": total_open_items_cents,
+        "total_paid_out_cents": sum(item["cash_paid_out_cents"] for item in league_summaries),
     }
     return render_template(
         "leagues_index.html",
         leagues=league_summaries,
         page_summary=page_summary,
         session_label=session_label,
+        form=form,
     )
 
 
-@leagues_bp.route("/leagues/new", methods=["GET", "POST"])
+@leagues_bp.get("/leagues/new")
 @login_required
 def new():
-    if not db_ready():
-        flash("League database is not available.", "error")
-        return render_template("league_new.html", form={})
-
-    form = {
-        "name": request.form.get("name", "").strip(),
-        "description": request.form.get("description", "").strip(),
-    }
-
-    if request.method == "POST":
-        from boker.db_models import User
-        from boker.league_repositories import create_league, unique_league_slug
-
-        owner = db.session.get(User, current_user_id())
-        if owner is None:
-            flash("Login required.", "error")
-            return redirect(url_for("account.login"))
-
-        if len(form["name"]) < 2:
-            flash("League name must be at least 2 characters.", "error")
-        else:
-            slug = unique_league_slug(form["name"])
-            league = create_league(
-                owner=owner,
-                name=form["name"],
-                slug=slug,
-                description=form["description"] or None,
-            )
-            db.session.commit()
-            flash("League created.", "success")
-            return redirect(url_for("leagues.dashboard", **league_url_values(league)))
-
-    return render_template("league_new.html", form=form)
+    return redirect(url_for("leagues.index"))
 
 
 @leagues_bp.get("/l/<league_ref>")
@@ -272,6 +294,14 @@ def dashboard(league_ref: str):
         "has_sessions": bool(all_sessions),
     }
 
+    from boker.services import build_leaderboard
+
+    leaderboard = build_leaderboard(all_sessions, league.break_even_cents)
+    live_sessions = [s for s in all_sessions if s.is_open]
+    live_session = live_sessions[0] if live_sessions else None
+    recent_sessions = sorted(all_sessions, key=session_sort_key, reverse=True)[:3]
+    house_balance_cents = total_paid_out - total_cash_in
+
     return render_template(
         "league_dashboard.html",
         league=league,
@@ -279,6 +309,12 @@ def dashboard(league_ref: str):
         can_manage=can_manage,
         is_owner=is_owner,
         cash_stats=cash_stats,
+        live_session=live_session,
+        recent_sessions=recent_sessions,
+        leaderboard_top=leaderboard[:3],
+        house_balance_cents=house_balance_cents,
+        session_label=session_label,
+        total_sessions=len(all_sessions),
     )
 
 
@@ -1092,6 +1128,8 @@ def session_detail(league_ref: str, session_id: str):
         is_owner=is_owner,
         session_label=session_label,
         seasons=seasons,
+        default_buyin_cents=league.default_buyin_cents,
+        default_rebuy_cents=league.default_rebuy_cents,
     )
 
 
@@ -1410,21 +1448,29 @@ def league_settings(league_ref: str):
         "visibility": league.visibility,
         "eligible_min_sessions": league.eligible_min_sessions,
         "break_even_dollars": f"{league.break_even_cents / 100:.2f}",
+        "default_buyin_dollars": f"{league.default_buyin_cents / 100:.2f}",
+        "default_rebuy_dollars": f"{league.default_rebuy_cents / 100:.2f}",
     }
 
     if request.method == "POST":
         raw_eligible = request.form.get("eligible_min_sessions", "3").strip()
         raw_break_even = request.form.get("break_even_dollars", "1.00").strip()
+        raw_default_buyin = request.form.get("default_buyin_dollars", "0").strip()
+        raw_default_rebuy = request.form.get("default_rebuy_dollars", "0").strip()
         form = {
             "name": request.form.get("name", "").strip(),
             "description": request.form.get("description", "").strip(),
             "visibility": request.form.get("visibility", "private").strip(),
             "eligible_min_sessions": raw_eligible,
             "break_even_dollars": raw_break_even,
+            "default_buyin_dollars": raw_default_buyin,
+            "default_rebuy_dollars": raw_default_rebuy,
         }
         try:
             eligible_min = int(raw_eligible)
             break_even_cents = round(float(raw_break_even) * 100)
+            default_buyin_cents = round(float(raw_default_buyin or "0") * 100)
+            default_rebuy_cents = round(float(raw_default_rebuy or "0") * 100)
         except (ValueError, TypeError):
             flash("Eligible sessions and break-even threshold must be valid numbers.", "error")
         else:
@@ -1436,6 +1482,10 @@ def league_settings(league_ref: str):
                 flash("Eligible minimum must be between 1 and 100.", "error")
             elif break_even_cents < 0 or break_even_cents > 10000:
                 flash("Break-even threshold must be between $0.00 and $100.00.", "error")
+            elif default_buyin_cents < 0 or default_buyin_cents > 1000000:
+                flash("Default buy-in must be between $0.00 and $10,000.00.", "error")
+            elif default_rebuy_cents < 0 or default_rebuy_cents > 1000000:
+                flash("Default rebuy must be between $0.00 and $10,000.00.", "error")
             else:
                 from boker.utils import slugify
 
@@ -1445,6 +1495,8 @@ def league_settings(league_ref: str):
                 league.visibility = form["visibility"]
                 league.eligible_min_sessions = eligible_min
                 league.break_even_cents = break_even_cents
+                league.default_buyin_cents = default_buyin_cents
+                league.default_rebuy_cents = default_rebuy_cents
                 db.session.commit()
                 flash("League settings saved.", "success")
                 return redirect(url_for("leagues.league_settings", league_ref=league.url_ref))

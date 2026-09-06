@@ -121,16 +121,16 @@
                 </div>
                 <div class="session-row__actions">
                     <span class="status-pill status-pill--{{ session.status }}">{{ session.status }}</span>
-                    <a class="btn btn--ghost btn--sm" href="{{ url_for('leagues.session_public_view', league_ref=league.url_ref, session_id=session.id) }}">View</a>
+                    <a class="btn btn--ghost btn--sm session-row__btn" href="{{ url_for('leagues.session_public_view', league_ref=league.url_ref, session_id=session.id) }}">View</a>
                     {% if can_manage %}
-                    <a class="btn btn--ghost btn--sm" href="{{ url_for('leagues.session_detail', league_ref=league.url_ref, session_id=session.id) }}">Manage</a>
+                    <a class="btn btn--ghost btn--sm session-row__btn" href="{{ url_for('leagues.session_detail', league_ref=league.url_ref, session_id=session.id) }}">Manage</a>
                     {% if session.status == 'open' %}
                     <form method="post" action="{{ url_for('leagues.close_league_session', league_ref=league.url_ref, session_id=session.id) }}" style="margin:0;">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button class="btn btn--ghost btn--sm" type="submit">Close</button>
+                        <button class="btn btn--ghost btn--sm session-row__btn" type="submit">Close</button>
                     </form>
                     {% else %}
-                    <button class="btn btn--outline btn--sm" type="button"
+                    <button class="btn btn--outline btn--sm session-row__btn" type="button"
                         data-modal="modal-reopen-session"
                         data-reopen-action="{{ url_for('leagues.open_league_session', league_ref=league.url_ref, session_id=session.id) }}">Reopen</button>
                     {% endif %}
