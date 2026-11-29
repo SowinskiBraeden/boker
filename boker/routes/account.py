@@ -21,6 +21,7 @@ from boker.auth import (
     verify_password,
     verify_reset_token,
 )
+from boker.captcha import captcha_passed, honeypot_tripped
 from boker.db import database_extensions_available, db
 from boker.extensions import csrf, limiter
 
@@ -117,7 +118,7 @@ def home():
 
 
 @account_bp.route("/register", methods=["GET", "POST"])
-@limiter.limit("10 per minute")
+@limiter.limit("10 per minute;30 per hour", methods=["POST"])
 def register():
     if current_user_id():
         return redirect(safe_next_url(url_for("leagues.index")))
@@ -138,7 +139,11 @@ def register():
         confirm_password = request.form.get("confirm_password", "")
         existing_user = find_user_by_email(email)
 
-        if not email or "@" not in email:
+        if honeypot_tripped():
+            flash("We could not create your account. Please try again.", "error")
+        elif not captcha_passed():
+            flash("Please complete the verification challenge.", "error")
+        elif not email or "@" not in email:
             flash("Enter a valid email address.", "error")
         elif len(password) < 8:
             flash("Password must be at least 8 characters.", "error")
